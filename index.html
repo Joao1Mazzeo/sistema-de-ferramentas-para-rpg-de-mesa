@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RPG Grid Pro v9</title>
+  <link rel="stylesheet" href="./style.css" />
+  <!-- CORREÇÃO: Tratamento de erros global para prevenir travamentos -->
+  <script>
+    window.onerror = function(msg, url, line, col, error) {
+      console.error('Erro global capturado:', msg, 'em', url, 'linha', line);
+      if (msg.includes('Maximum call stack') || msg.includes('too much recursion')) {
+        alert('Erro de loop infinito detectado. A página será recarregada para evitar travamento.');
+        location.reload();
+        return true; // Prevenir comportamento padrão
+      }
+      return false;
+    };
+
+    // Proteção adicional contra loops em structuredClone
+    if (typeof structuredClone === 'function') {
+      const originalStructuredClone = structuredClone;
+      window.structuredClone = function(value, options) {
+        try {
+          return originalStructuredClone(value, options);
+        } catch (e) {
+          if (e.message.includes('loop') || e.message.includes('circular') || e.name === 'DataCloneError') {
+            console.warn('structuredClone falhou com valor circular, usando fallback JSON');
+            return JSON.parse(JSON.stringify(value));
+          }
+          throw e;
+        }
+      };
+    }
+  </script>
+  <script defer src="./config.js"></script>
+  <script defer src="./utils.js"></script>
+  <script defer src="./math3d.js"></script>
+  <script defer src="./state.js"></script>
+  <script defer src="./texture-manager.js"></script>
+  <script defer src="./customization-manager.js"></script>
+  <script defer src="./grid.js"></script>
+  <script defer src="./entities.js"></script>
+  <script defer src="./ui.js"></script>
+  <script defer src="./input.js"></script>
+  <script defer src="./websocket.js"></script>
+  <script defer src="./app.js"></script>
+<base target="_blank">
+</head>
+<body>
+  <aside class="controls-panel" id="controlsPanel">
+    <div class="panel-topbar">
+      <div>
+        <h1>RPG Grid Pro <span class="version-badge">v9</span></h1>
+        <p class="muted">VTT tático com rede, fog, LOS, régua, camadas e presets.</p>
+      </div>
+      <button type="button" class="ghost-btn" id="btnCollapseSidebar">◀</button>
+    </div>
+
+    <section class="panel-section">
+      <div class="panel-title">Tabuleiro</div>
+      <div class="form-grid-3">
+        <label class="form-control"><span>Colunas</span><input id="gridCols" type="number" min="5" max="160" value="18" /></label>
+        <label class="form-control"><span>Linhas</span><input id="gridRows" type="number" min="5" max="160" value="18" /></label>
+        <label class="form-control"><span>Célula</span><input id="cellSize" type="number" min="28" max="96" value="56" /></label>
+      </div>
+      <div class="inline-buttons">
+        <button type="button" id="btnGenerateGrid">Gerar</button>
+        <button type="button" class="secondary" id="btnResetView">Reset view</button>
+        <button type="button" class="danger" id="btnClearMap">Limpar mapa</button>
+      </div>
+      <p class="helper-text">A grade usa virtualização. Mapas grandes não renderizam milhares de células ao mesmo tempo.</p>
+    </section>
+
+    <section class="panel-section">
+      <div class="panel-title">Ferramentas</div>
+      <div class="tool-grid wide" id="toolGrid">
+        <button type="button" class="tool-btn active" data-tool="select">Selecionar</button>
+        <button type="button" class="tool-btn" data-tool="move">Mover</button>
+        <button type="button" class="tool-btn" data-tool="entity">Entidade</button>
+        <button type="button" class="tool-btn" data-tool="terrain">Terreno</button>
+        <button type="button" class="tool-btn" data-tool="prop">Objeto</button>
+        <button type="button" class="tool-btn" data-tool="fog">Fog</button>
+        <button type="button" class="tool-btn" data-tool="ruler">Régua</button>
+        <button type="button" class="tool-btn" data-tool="attack">Template</button>
+        <button type="button" class="tool-btn danger" data-tool="delete">Apagar</button>
+      </div>
+      <p class="helper-text">Pan: botão direito, botão do meio, espaço+arrastar, Alt+arrastar ou arrastar fundo vazio.</p>
+    </section>
+
+    <section class="panel-section">
+      <div class="panel-title">Criação rápida</div>
+      <div class="form-grid-2">
+        <label class="form-control"><span>Nome base</span><input id="newEntityName" type="text" value="Entidade" /></label>
+        <label class="form-control"><span>Facção</span><select id="newEntityFaction"></select></label>
+        <label class="form-control"><span>Tamanho</span><select id="newEntitySize"></select></label>
+        <label class="form-control"><span>Avatar URL</span><input id="newEntityAvatar" type="text" placeholder="https://..." /></label>
+        <label class="form-control"><span>Terreno ativo</span><select id="activeTerrain"></select></label>
+        <label class="form-control"><span>Objeto ativo</span><select id="activeProp"></select></label>
+        <label class="form-control"><span>Modo fog</span><select id="fogMode"><option value="hidden">Ocultar</option><option value="explored">Explorado</option><option value="clear">Revelar</option></select></label>
+        <label class="form-control"><span>Métrica</span><select id="measureMetric"><option value="chebyshev">Chebyshev/VTT</option><option value="manhattan">Manhattan</option><option value="euclidean">Euclidiana</option></select></label>
+      </div>
+    </section>
+
+    <section class="panel-section">
+      <div class="panel-title">Template / Magia</div>
+      <div class="form-grid-3">
+        <label class="form-control"><span>Preset</span><select id="spellPreset"></select></label>
+        <label class="form-control"><span>Forma</span><select id="tacticalShape"></select></label>
+        <label class="form-control"><span>Forma custom</span><select id="tacticalCustomShape"></select></label>
+        <label class="form-control"><span>Origem</span><select id="tacticalOriginMode"><option value="selected">Entidade selecionada</option><option value="manual">Célula manual</option></select></label>
+        <label class="form-control"><span>Alcance</span><input id="tacticalRange" type="number" min="1" max="60" value="6" /></label>
+        <label class="form-control"><span>Tamanho</span><input id="tacticalSize" type="number" min="0" max="20" value="2" /></label>
+        <label class="form-control"><span>Cor</span><input id="tacticalColor" type="color" value="#f59e0b" /></label>
+      </div>
+      <div class="inline-buttons"><button type="button" id="btnToggleTemplate">Ativar prévia</button><button type="button" class="secondary" id="btnClearTemplate">Limpar</button></div>
+    </section>
+
+    <section class="panel-section"><div class="panel-title">Camadas</div><div class="layer-list" id="layerList"></div></section>
+
+    <section class="panel-section">
+      <div class="panel-title">Rede, visão e histórico</div>
+      <div class="form-grid-2">
+        <label class="form-control"><span>Session ID</span><input id="sessionId" type="text" value="default" /></label>
+        <div class="form-control static-field"><span>Status</span><div class="status-row"><span class="small-badge" id="connStatus">Offline</span><span id="networkModeLabel">broadcast</span></div></div>
+        <label class="form-control checkbox-control"><input id="autoRevealLos" type="checkbox" /><span>Auto revelar por LOS</span></label>
+        <label class="form-control"><span>Alcance da visão</span><input id="visionRange" type="number" min="1" max="50" value="8" /></label>
+      </div>
+      <div class="inline-buttons"><button type="button" id="btnReconnect">Conectar</button><button type="button" class="secondary" id="btnRevealSelected">Revelar visão</button><button type="button" class="secondary" id="btnUndo">Undo</button><button type="button" class="secondary" id="btnRedo">Redo</button></div>
+    </section>
+
+    <section class="panel-section">
+      <div class="panel-title">Dados</div>
+      <div class="inline-buttons wrap"><button type="button" id="btnExportMap">Exportar mapa</button><button type="button" id="btnImportMapProxy">Importar mapa</button><button type="button" id="btnExportLibraries">Exportar bibliotecas</button><button type="button" id="btnImportLibrariesProxy">Importar bibliotecas</button></div>
+      <div class="inline-buttons wrap"><button type="button" class="secondary" id="btnOpenTerrainLibrary">Biblioteca terrenos</button><button type="button" class="secondary" id="btnOpenPropLibrary">Biblioteca objetos</button><button type="button" class="secondary" id="btnOpenTextureLibrary">Biblioteca texturas</button><button type="button" class="secondary" id="btnOpenShapeLibrary">Biblioteca formas</button></div>
+      <input id="importMapFile" type="file" accept=".json" hidden />
+      <input id="importLibrariesFile" type="file" accept=".json" hidden />
+    </section>
+
+    <section class="panel-section">
+      <div class="panel-title">Seleção</div>
+      <div id="selectionSummary" class="selection-summary">Nada selecionado.</div>
+      <div class="inline-buttons"><button type="button" class="secondary" id="btnEditSelected">Editar</button><button type="button" class="danger" id="btnDeleteSelected">Excluir</button></div>
+      <div class="entity-list" id="entityList"></div>
+    </section>
+  </aside>
+
+  <main class="viewport" id="viewport">
+    <button type="button" id="btnSidebarFloatToggle" class="floating-toggle">☰</button>
+    <div class="world" id="world">
+      <div class="layer terrain-layer" id="terrainLayer"></div>
+      <div class="layer prop-layer" id="propLayer"></div>
+      <div class="layer entity-layer" id="entityLayer"></div>
+      <div class="layer fog-layer" id="fogLayer"></div>
+      <svg class="layer overlay-layer" id="overlayLayer"></svg>
+    </div>
+    <div class="selection-rect" id="selectionRect"></div>
+    <div class="info-bar" id="infoBar">Pronto.</div>
+  </main>
+
+  <div class="toast-container" id="toastContainer"></div>
+
+  <div class="modal-overlay" id="entityModal">
+    <div class="modal modal-large">
+      <div class="modal-header"><h2 class="modal-title">Editar entidade</h2><button type="button" class="close-btn" data-close-modal="entityModal">✕</button></div>
+      <div class="modal-body">
+        <input id="editEntityId" type="hidden" />
+        <div class="form-grid-3">
+          <label class="form-control"><span>Nome</span><input id="editEntityName" type="text" /></label>
+          <label class="form-control"><span>Facção</span><select id="editEntityFaction"></select></label>
+          <label class="form-control"><span>Tamanho</span><select id="editEntitySize"></select></label>
+          <label class="form-control"><span>Avatar URL</span><input id="editEntityAvatar" type="text" /></label>
+          <label class="form-control"><span>Direção</span><select id="editEntityDirection"></select></label>
+          <label class="form-control"><span>Aura</span><input id="editEntityAura" type="color" value="#22c55e" /></label>
+          <label class="form-control"><span>HP atual</span><input id="editEntityHpCurrent" type="number" min="0" value="10" /></label>
+          <label class="form-control"><span>HP máximo</span><input id="editEntityHpMax" type="number" min="1" value="10" /></label>
+          <label class="form-control"><span>Condições</span><input id="editEntityConditions" type="text" placeholder="poisoned, stunned" /></label>
+        </div>
+      </div>
+      <div class="modal-footer"><button type="button" class="secondary" data-close-modal="entityModal">Cancelar</button><button type="button" id="btnSaveEntity">Salvar entidade</button></div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="libraryModal">
+    <div class="modal modal-large">
+      <div class="modal-header"><h2 class="modal-title" id="libraryModalTitle">Biblioteca</h2><button type="button" class="close-btn" data-close-modal="libraryModal">✕</button></div>
+      <div class="modal-body stack-lg">
+        <div class="inline-buttons wrap"><button type="button" class="secondary" data-library-type="terrains">Terrenos</button><button type="button" class="secondary" data-library-type="props">Objetos</button><button type="button" class="secondary" data-library-type="textures">Texturas</button><button type="button" class="secondary" data-library-type="shapes">Formas</button></div>
+        <div class="form-grid-2">
+          <label class="form-control"><span>Item existente</span><select id="libraryExistingItems"></select></label>
+          <div class="form-control static-field"><span>Preview</span><div class="library-preview" id="libraryPreview"></div></div>
+          <label class="form-control"><span>Nome</span><input id="libraryName" type="text" /></label>
+          <label class="form-control"><span>ID (opcional)</span><input id="libraryId" type="text" placeholder="gerado automaticamente" /></label>
+          <label class="form-control"><span>Ícone/Texto</span><input id="libraryIcon" type="text" placeholder="🌲 ou WALL" /></label>
+          <label class="form-control"><span>Cor</span><input id="libraryColor" type="color" value="#64748b" /></label>
+          <label class="form-control"><span>Textura</span><select id="libraryTextureId"></select></label>
+          <label class="form-control"><span>Camada visual</span><select id="libraryVisualLayer"><option value="object">Objeto</option><option value="ground">Chão</option><option value="overhead">Overhead</option></select></label>
+          <label class="form-control"><span>Offsets da forma</span><textarea id="libraryOffsets" rows="4" placeholder="0,0; 1,0; 0,1"></textarea></label>
+          <label class="form-control checkbox-control"><input id="libraryBlocksMovement" type="checkbox" /><span>Bloqueia movimento</span></label>
+          <label class="form-control checkbox-control"><input id="libraryBlocksLOS" type="checkbox" /><span>Bloqueia visão</span></label>
+        </div>
+        <p class="helper-text">Se o ID já existir, o sistema cria um novo ID único e avisa no toast, evitando sobrescrita silenciosa.</p>
+      </div>
+      <div class="modal-footer"><button type="button" class="danger" id="btnDeleteLibraryItem">Excluir item</button><button type="button" class="secondary" data-close-modal="libraryModal">Fechar</button><button type="button" id="btnSaveLibraryItem">Salvar item</button></div>
+    </div>
+  </div>
+</body>
+</html>
